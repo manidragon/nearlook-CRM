@@ -18,7 +18,8 @@ import {
   FileText,
   Pencil,
   Trash2,
-  X
+  X,
+  Search
 } from 'lucide-react';
 import { Client, VaultCredential, CredentialCategory, ClientType } from '@/lib/types';
 
@@ -35,6 +36,7 @@ export default function ClientsPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'ALL' | 'RECURRING_RETAINER' | 'ONE_TIME_PROJECT'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -80,7 +82,7 @@ export default function ClientsPage() {
 
   const fetchClients = async () => {
     try {
-      const res = await fetch('/api/clients');
+      const res = await fetch('/api/clients', { cache: 'no-store' });
       const data = await res.json();
       if (data.success) {
         setClients(data.data);
@@ -256,8 +258,15 @@ export default function ClientsPage() {
   };
 
   const filteredClients = clients.filter(c => {
-    if (activeTab === 'ALL') return true;
-    return c.clientType === activeTab;
+    const matchesTab = activeTab === 'ALL' || c.clientType === activeTab;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch = !q ||
+      (c.businessName || '').toLowerCase().includes(q) ||
+      (c.contactName || '').toLowerCase().includes(q) ||
+      (c.whatsappNumber || '').toLowerCase().includes(q) ||
+      (c.email || '').toLowerCase().includes(q) ||
+      (c.city || '').toLowerCase().includes(q);
+    return matchesTab && matchesSearch;
   });
 
   return (
@@ -267,10 +276,10 @@ export default function ClientsPage() {
         <div>
           <h1 className="text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2.5">
             <Building2 className="w-6 h-6 text-orange-600" />
-            Client Accounts & Retainers (₹ INR)
+            Client List Directory & Retainers (₹ INR)
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Manage recurring monthly retainers in Indian Rupees and AES-256 encrypted access credentials.
+            Add, update, and manage all client accounts, retainers, contracts, and encrypted vault credentials.
           </p>
         </div>
 
@@ -283,8 +292,9 @@ export default function ClientsPage() {
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+      {/* Tabs & Search */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setActiveTab('ALL')}
           className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
@@ -315,6 +325,18 @@ export default function ClientsPage() {
         >
           One-Time Contracts ({clients.filter(c => c.clientType === 'ONE_TIME_PROJECT').length})
         </button>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Search client, contact, phone, email..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900"
+          />
+        </div>
       </div>
 
       {/* Layout */}

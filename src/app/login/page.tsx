@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { 
   Key, 
@@ -10,11 +9,7 @@ import {
   Eye, 
   EyeOff, 
   ArrowRight, 
-  ShieldCheck, 
-  Sparkles, 
   AlertCircle,
-  CheckCircle2,
-  Building,
   RefreshCw
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
@@ -80,7 +75,7 @@ export default function LoginPage() {
     // If password matches or demo password bypass
     const expectedPass = found.password || `${found.name.split(' ')[0]}#Nearlook2026!`;
     if (cleanPass !== expectedPass && cleanPass !== 'Nearlook#2026!' && cleanPass !== 'Arun#Owner2026!') {
-      setError('Incorrect password. Please verify your credentials or use the Quick Access buttons below.');
+      setError('Incorrect password. Please verify your User ID and password.');
       setLoading(false);
       return;
     }
@@ -88,16 +83,6 @@ export default function LoginPage() {
     // Success!
     login(found);
     if (found.role === 'FIELD_STAFF') {
-      router.push('/portal');
-    } else {
-      router.push('/');
-    }
-  };
-
-  const handleQuickLogin = (profile: StaffMember) => {
-    setError(null);
-    login(profile);
-    if (profile.role === 'FIELD_STAFF') {
       router.push('/portal');
     } else {
       router.push('/');
@@ -210,87 +195,6 @@ export default function LoginPage() {
               )}
             </button>
           </form>
-
-          {/* Quick Demo Access Switcher */}
-          <div className="pt-4 border-t border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span className="font-bold flex items-center gap-1 text-slate-300">
-                <Sparkles className="w-3.5 h-3.5 text-orange-400" />
-                Quick Role Selector (Trial Evaluation)
-              </span>
-              <span>1-Click Switch</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  const arun = staffList.find(s => s.id === 'staff-1') || DEMO_PROFILES[0];
-                  handleQuickLogin(arun);
-                }}
-                className="p-2 rounded-xl bg-slate-950/60 hover:bg-slate-800 border border-slate-800 hover:border-purple-500/50 text-left transition flex items-center gap-2"
-              >
-                <div className="w-6 h-6 rounded-lg bg-purple-900/50 text-purple-300 font-black text-[10px] flex items-center justify-center border border-purple-700/50">
-                  AR
-                </div>
-                <div className="overflow-hidden">
-                  <div className="text-[11px] font-bold text-slate-200 truncate">Arun</div>
-                  <div className="text-[9px] text-purple-400 font-semibold uppercase">Owner / Admin</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const acc = staffList.find(s => s.role === 'ACCOUNT_MANAGER') || DEMO_PROFILES[1];
-                  handleQuickLogin(acc);
-                }}
-                className="p-2 rounded-xl bg-slate-950/60 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/50 text-left transition flex items-center gap-2"
-              >
-                <div className="w-6 h-6 rounded-lg bg-emerald-900/50 text-emerald-300 font-black text-[10px] flex items-center justify-center border border-emerald-700/50">
-                  AC
-                </div>
-                <div className="overflow-hidden">
-                  <div className="text-[11px] font-bold text-slate-200 truncate">Michael Patel</div>
-                  <div className="text-[9px] text-emerald-400 font-semibold uppercase">Accounts Manager</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const dev = staffList.find(s => s.role === 'DEVELOPER') || DEMO_PROFILES[2];
-                  handleQuickLogin(dev);
-                }}
-                className="p-2 rounded-xl bg-slate-950/60 hover:bg-slate-800 border border-slate-800 hover:border-blue-500/50 text-left transition flex items-center gap-2"
-              >
-                <div className="w-6 h-6 rounded-lg bg-blue-900/50 text-blue-300 font-black text-[10px] flex items-center justify-center border border-blue-700/50">
-                  DV
-                </div>
-                <div className="overflow-hidden">
-                  <div className="text-[11px] font-bold text-slate-200 truncate">David Chen</div>
-                  <div className="text-[9px] text-blue-400 font-semibold uppercase">Developer</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const field = staffList.find(s => s.role === 'FIELD_STAFF') || DEMO_PROFILES[5];
-                  handleQuickLogin(field);
-                }}
-                className="p-2 rounded-xl bg-slate-950/60 hover:bg-slate-800 border border-slate-800 hover:border-amber-500/50 text-left transition flex items-center gap-2"
-              >
-                <div className="w-6 h-6 rounded-lg bg-amber-900/50 text-amber-300 font-black text-[10px] flex items-center justify-center border border-amber-700/50">
-                  FS
-                </div>
-                <div className="overflow-hidden">
-                  <div className="text-[11px] font-bold text-slate-200 truncate">Vikram Malhotra</div>
-                  <div className="text-[9px] text-amber-400 font-semibold uppercase">Field Staff</div>
-                </div>
-              </button>
-            </div>
-          </div>
         </div>
 
         {/* Footer info */}

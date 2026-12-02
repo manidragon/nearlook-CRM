@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { 
   Search, 
@@ -21,7 +21,31 @@ export default function Header() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [recurringMessage, setRecurringMessage] = useState<string | null>(null);
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
+  const roleDropdownRef = useRef<HTMLDivElement>(null);
   const { currentStaff, setCurrentStaff, canViewFinancials, isFieldStaff, allProfiles, logout } = useAuth();
+
+  useEffect(() => {
+    if (!showRoleDropdown) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      if (roleDropdownRef.current && !roleDropdownRef.current.contains(event.target as Node)) {
+        setShowRoleDropdown(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowRoleDropdown(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showRoleDropdown]);
 
   const handleRunRecurringTasks = async () => {
     setIsGenerating(true);
@@ -85,7 +109,7 @@ export default function Header() {
         </div>
 
         {/* RBAC Role Switcher (Phase 1 Requirement) */}
-        <div className="relative">
+        <div className="relative" ref={roleDropdownRef}>
           <button
             onClick={() => setShowRoleDropdown(!showRoleDropdown)}
             className="flex items-center gap-2 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 transition-all shadow-sm"

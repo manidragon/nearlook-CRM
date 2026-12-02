@@ -18,6 +18,8 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { 
       name, 
+      userId,
+      password,
       email, 
       phone, 
       address, 
@@ -38,6 +40,8 @@ export async function POST(req: Request) {
 
     const newStaff = DataService.addStaff({
       name,
+      userId,
+      password,
       email,
       phone,
       address: address || 'Bangalore, India',

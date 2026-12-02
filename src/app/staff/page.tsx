@@ -40,6 +40,8 @@ import { StaffMember, Task, TimeLog, StaffRole, StaffTeam, AttendanceRecord, Mon
 import { getWhatsAppDirectUrl } from '@/lib/whatsappService';
 import { useAuth } from '@/lib/AuthContext';
 import { ALL_MODULE_KEYS, ALL_MODULE_KEY_STRINGS } from '@/lib/auth';
+import { formatTimeInputTo12Hour, getCurrentTimeInputValue, getDisplayCheckInTime } from '@/lib/attendanceUtils';
+import SalarySlipModal from '@/components/SalarySlipModal';
 
 const ROLE_COLORS: Record<string, string> = {
   ADMIN: 'bg-rose-50 text-rose-700 border-rose-200',
@@ -166,6 +168,7 @@ export default function StaffPage() {
     staffId: '',
     date: new Date().toISOString().split('T')[0],
     status: 'PRESENT' as 'PRESENT' | 'HALF_DAY' | 'ABSENT' | 'PRE_APPLIED_LEAVE',
+    checkInTime: getCurrentTimeInputValue(),
     reason: ''
   });
   const [attendanceSuccessMessage, setAttendanceSuccessMessage] = useState('');
@@ -531,7 +534,10 @@ export default function StaffPage() {
       const res = await fetch('/api/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(attendanceForm)
+        body: JSON.stringify({
+          ...attendanceForm,
+          checkInTime: attendanceForm.status === 'ABSENT' ? undefined : formatTimeInputTo12Hour(attendanceForm.checkInTime)
+        })
       });
       const data = await res.json();
       if (data.success) {
@@ -1168,7 +1174,7 @@ export default function StaffPage() {
               </div>
             )}
 
-            <form onSubmit={handleLogAttendance} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <form onSubmit={handleLogAttendance} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Staff Member *</label>
                 <select
@@ -1204,6 +1210,17 @@ export default function StaffPage() {
                   <option value="ABSENT">Absent (Unapproved)</option>
                   <option value="PRE_APPLIED_LEAVE">Pre-Applied Leave (Approved)</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Check-In Time</label>
+                <input
+                  type="time"
+                  disabled={attendanceForm.status === 'ABSENT' || attendanceForm.status === 'PRE_APPLIED_LEAVE'}
+                  value={attendanceForm.checkInTime}
+                  onChange={(e) => setAttendanceForm({ ...attendanceForm, checkInTime: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500 disabled:opacity-50"
+                />
               </div>
 
               <button
@@ -1361,7 +1378,7 @@ export default function StaffPage() {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold">
                     <tr>
-                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Date & Time</th>
                       <th className="py-3 px-4">Staff Member</th>
                       <th className="py-3 px-4 text-center">Status</th>
                       <th className="py-3 px-4 text-right">Deduction (₹)</th>
@@ -1387,7 +1404,13 @@ export default function StaffPage() {
                       return (
                         <tr key={record.id} className="hover:bg-orange-50/30 transition-colors">
                           <td className="py-3 px-4 font-mono font-semibold text-slate-700">
-                            {record.date}
+                            <div>{record.date}</div>
+                            {getDisplayCheckInTime(record) && (
+                              <div className="text-[10px] text-slate-500 font-normal">
+                                In: {getDisplayCheckInTime(record)}
+                                {record.checkOutTime ? ` • Out: ${record.checkOutTime}` : ''}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 font-bold text-slate-900">
                             {record.staffName || staffMember?.name || 'Staff Member'}
@@ -2369,201 +2392,20 @@ export default function StaffPage() {
 
       {/* MODAL: Printable & Downloadable Salary Slip */}
       {showSalarySlipModal && selectedSlipStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-2xl w-full border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Fixed Header */}
-            <div className="p-5 bg-slate-900 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-orange-500/20 text-orange-400 flex items-center justify-center">
-                  <FileText className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base">Monthly Salary Payslip</h3>
-                  <p className="text-xs text-slate-400">Nearlook Mart Pvt Ltd • Nearlook Agency HR</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => { setShowSalarySlipModal(false); setSelectedSlipStaff(null); }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Scrollable Printable Slip Body */}
-            <div className="overflow-y-auto flex-1 p-6 space-y-6 bg-slate-50">
-              <div id="printable-salary-slip" className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-6">
-                {/* Payslip Header */}
-                <div className="flex justify-between items-start border-b border-slate-200 pb-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-orange-600 text-white flex items-center justify-center font-black text-xs">
-                        N
-                      </div>
-                      <h2 className="text-base font-black text-slate-900">Nearlook Mart Pvt Ltd</h2>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      Tech Hub Tower, Suite 402, Outer Ring Road, Bangalore, India
-                    </p>
-                    <p className="text-[11px] text-slate-400">
-                      CIN: U72900KA2023PTC178491 • GSTIN: 29AAGCN4829K1ZX
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <span className="bg-orange-100 text-orange-800 text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full border border-orange-200">
-                      Confidential Payslip
-                    </span>
-                    <p className="text-xs font-bold text-slate-900 mt-2">
-                      Pay Period: {new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-400">Generated: {new Date().toISOString().split('T')[0]}</p>
-                  </div>
-                </div>
-
-                {/* Employee Info Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 bg-slate-50 rounded-xl text-xs">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Employee Name</span>
-                    <span className="font-bold text-slate-900 text-sm mt-0.5 block">{selectedSlipStaff.staff.name}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Staff ID</span>
-                    <span className="font-mono font-bold text-slate-700 mt-0.5 block">{selectedSlipStaff.staff.userId}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Designation</span>
-                    <span className="font-bold text-slate-700 mt-0.5 block">{selectedSlipStaff.staff.role.replace('_', ' ')}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase block">Shift Timing</span>
-                    <span className="font-bold text-amber-700 mt-0.5 block">{selectedSlipStaff.staff.shiftTiming || '09:30 AM - 07:30 PM'}</span>
-                  </div>
-                </div>
-
-                {/* Earnings & Deductions Breakdown */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Earnings */}
-                  <div className="border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="bg-emerald-50 px-4 py-2 border-b border-slate-200 font-bold text-emerald-900 text-xs flex justify-between">
-                      <span>EARNINGS</span>
-                      <span>AMOUNT (₹)</span>
-                    </div>
-                    <div className="p-3 text-xs space-y-2">
-                      <div className="flex justify-between text-slate-600">
-                        <span>Basic Salary (50%)</span>
-                        <span className="font-mono font-semibold">₹{Math.round((selectedSlipStaff.staff.monthlySalary ?? 0) * 0.5).toLocaleString('en-IN')}</span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>House Rent Allowance (HRA 30%)</span>
-                        <span className="font-mono font-semibold">₹{Math.round((selectedSlipStaff.staff.monthlySalary ?? 0) * 0.3).toLocaleString('en-IN')}</span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Special Allowance & Tech Perks (20%)</span>
-                        <span className="font-mono font-semibold">₹{Math.round((selectedSlipStaff.staff.monthlySalary ?? 0) * 0.2).toLocaleString('en-IN')}</span>
-                      </div>
-                      <div className="pt-2 border-t border-slate-100 flex justify-between font-bold text-slate-900">
-                        <span>Total Gross Earnings</span>
-                        <span className="font-mono text-emerald-700">₹{(selectedSlipStaff.staff.monthlySalary ?? 0).toLocaleString('en-IN')}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Deductions */}
-                  <div className="border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="bg-rose-50 px-4 py-2 border-b border-slate-200 font-bold text-rose-900 text-xs flex justify-between">
-                      <span>DEDUCTIONS</span>
-                      <span>AMOUNT (₹)</span>
-                    </div>
-                    <div className="p-3 text-xs space-y-2">
-                      <div className="flex justify-between text-slate-600">
-                        <span>Unapproved Absences ({selectedSlipStaff.absentDays} days)</span>
-                        <span className="font-mono font-semibold text-rose-600">
-                          -₹{Math.round(selectedSlipStaff.absentDays * ((selectedSlipStaff.staff.monthlySalary ?? 0) / 30)).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Half-Days / Late Clock-ins ({selectedSlipStaff.halfDays})</span>
-                        <span className="font-mono font-semibold text-rose-600">
-                          -₹{Math.round(selectedSlipStaff.halfDays * ((selectedSlipStaff.staff.monthlySalary ?? 0) / 60)).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-slate-600">
-                        <span>Professional Tax (PT)</span>
-                        <span className="font-mono font-semibold">₹200</span>
-                      </div>
-                      <div className="pt-2 border-t border-slate-100 flex justify-between font-bold text-slate-900">
-                        <span>Total Deductions</span>
-                        <span className="font-mono text-rose-700">-₹{(selectedSlipStaff.totalDeduction + 200).toLocaleString('en-IN')}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Net Payable Highlight */}
-                <div className="p-4 bg-slate-900 text-white rounded-xl flex items-center justify-between">
-                  <div>
-                    <span className="text-xs text-slate-400 font-bold uppercase tracking-wider block">Net Take-Home Pay</span>
-                    <span className="text-[11px] text-emerald-400">Credited via Corporate Bank Direct Deposit</span>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-2xl font-black text-emerald-400 font-mono">
-                      ₹{Math.max(0, selectedSlipStaff.netPayable - 200).toLocaleString('en-IN')}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Signatures */}
-                <div className="pt-8 flex justify-between text-xs text-slate-500 border-t border-slate-200">
-                  <div className="text-center">
-                    <div className="w-32 border-b border-slate-300 pb-1 mb-1 font-serif italic text-slate-700">Rajeshwar Sharma</div>
-                    <span>Authorized Signatory</span>
-                  </div>
-                  <div className="text-center">
-                    <div className="w-32 border-b border-slate-300 pb-1 mb-1 font-serif italic text-slate-700">{selectedSlipStaff.staff.name}</div>
-                    <span>Employee Signature</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Fixed Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => { setShowSalarySlipModal(false); setSelectedSlipStaff(null); }}
-                className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
-              >
-                Close
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleShareSlipWhatsApp(
-                      selectedSlipStaff.staff,
-                      Math.max(0, selectedSlipStaff.netPayable - 200),
-                      selectedSlipStaff.totalDeduction + 200,
-                      selectedSlipStaff.absentDays
-                    );
-                  }}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-emerald-600/20 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  Share WhatsApp
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md shadow-indigo-600/20 cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  Print / Save PDF
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SalarySlipModal
+          isOpen={showSalarySlipModal}
+          onClose={() => {
+            setShowSalarySlipModal(false);
+            setSelectedSlipStaff(null);
+          }}
+          staff={selectedSlipStaff.staff}
+          attendanceRecords={attendanceRecords}
+          workingDaysCount={calendar?.workingDaysCount || 26}
+          authorizedSignatoryName={currentStaff.name}
+          onShareWhatsApp={({ netPay, totalDeductions, absentDays }) =>
+            handleShareSlipWhatsApp(selectedSlipStaff.staff, netPay, totalDeductions, absentDays)
+          }
+        />
       )}
       {/* Create New Team Modal */}
       {showAddTeamModal && (

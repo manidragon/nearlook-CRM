@@ -369,6 +369,8 @@ const rawDataService = {
 
   addStaff: (data: {
     name: string;
+    userId?: string;
+    password?: string;
     email: string;
     phone: string;
     address: string;
@@ -385,17 +387,22 @@ const rawDataService = {
     const nextNum = staffList.length + 101;
     const generatedUserId = `STF-${nextNum}`;
     const generatedPassword = `${data.name.split(' ')[0]}#Nearlook${Math.floor(1000 + Math.random() * 9000)}!`;
+    const resolvedUserId = data.userId?.trim() || generatedUserId;
+    const resolvedPassword = data.password?.trim() || generatedPassword;
+    const resolvedSalary = data.monthlySalary !== undefined && data.monthlySalary !== null && !Number.isNaN(Number(data.monthlySalary))
+      ? Number(data.monthlySalary)
+      : 0;
 
     const newStaff: StaffMember = {
       id: `staff-${Date.now()}`,
-      userId: generatedUserId,
-      password: generatedPassword,
+      userId: resolvedUserId,
+      password: resolvedPassword,
       name: data.name,
       email: data.email,
       phone: data.phone,
       address: data.address,
-      monthlySalary: Number(data.monthlySalary) || 45000,
-      hourlyRate: Number(data.hourlyRate) || Math.round((Number(data.monthlySalary) || 45000) / (25 * 8)),
+      monthlySalary: resolvedSalary,
+      hourlyRate: Number(data.hourlyRate) || (resolvedSalary > 0 ? Math.round(resolvedSalary / (25 * 8)) : 0),
       role: data.role,
       team: data.team,
       status: 'ACTIVE',
@@ -407,7 +414,7 @@ const rawDataService = {
       salaryPaidDate: 'Pending Cycle',
       isSalaryOverdue: false,
       shiftTiming: data.shiftTiming || '09:30 AM - 07:30 PM (Standard Slot)',
-      deductionsPerAbsence: data.deductionsPerAbsence || Math.round((Number(data.monthlySalary) || 45000) / 30),
+      deductionsPerAbsence: data.deductionsPerAbsence ?? (resolvedSalary > 0 ? Math.round(resolvedSalary / 30) : 0),
       allowedModules: data.allowedModules || ['DASHBOARD', 'TASKS', 'WORKFLOW_CALENDAR', 'DPR', 'PORTAL'],
       canManageUsers: Boolean(data.canManageUsers),
       documents: (data.documents || []).map((d, i) => ({
@@ -2045,12 +2052,11 @@ const rawDataService = {
   // Staff Attendance & Payroll Engine (Phase 6)
   getWorkCalendar: () => workCalendar,
   updateWorkCalendar: (workingDaysCount: number, holidays: { date: string; name: string }[]) => {
-    workCalendar = {
-      ...workCalendar,
+    Object.assign(workCalendar, {
       workingDaysCount,
       holidays,
       updatedAt: new Date().toISOString()
-    };
+    });
     return workCalendar;
   },
 
@@ -2061,10 +2067,11 @@ const rawDataService = {
     if (date) list = list.filter(a => a.date === date);
     return list;
   },
-  logAttendance: (staffId: string, date: string, status: any, reason?: string) => {
+  logAttendance: (staffId: string, date: string, status: any, reason?: string, checkInTime?: string, checkOutTime?: string) => {
     const staff = staffList.find(s => s.id === staffId);
     if (!staff) return null;
 
+    const existing = attendanceList.find(a => a.staffId === staffId && a.date === date);
     const dailyRate = Math.round(staff.monthlySalary / workCalendar.workingDaysCount);
     let deductionAmount = 0;
     let isDeductionApplied = false;
@@ -2077,19 +2084,32 @@ const rawDataService = {
       isDeductionApplied = true;
     }
 
-    // Replace if existing for same day
-    attendanceList = attendanceList.filter(a => !(a.staffId === staffId && a.date === date));
+    const defaultTime = (status === 'PRESENT' || status === 'HALF_DAY')
+      ? new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+      : undefined;
+
+    const resolvedCheckIn = checkInTime?.trim() || existing?.checkInTime || defaultTime;
+    const resolvedCheckOut = checkOutTime?.trim() || existing?.checkOutTime || undefined;
+
+    // Replace in-place if existing for same day (preserves _g.__NEARLOOK_CRM_STORE__.attendanceList reference)
+    for (let i = attendanceList.length - 1; i >= 0; i--) {
+      if (attendanceList[i].staffId === staffId && attendanceList[i].date === date) {
+        attendanceList.splice(i, 1);
+      }
+    }
 
     const record: AttendanceRecord = {
-      id: `att-${Date.now()}`,
+      id: existing?.id || `att-${Date.now()}`,
       staffId,
       staffName: staff.name,
       date,
       status,
+      checkInTime: resolvedCheckIn,
+      checkOutTime: resolvedCheckOut,
       reason,
       isDeductionApplied,
       deductionAmount,
-      createdAt: new Date().toISOString()
+      createdAt: existing?.createdAt || new Date().toISOString()
     };
     attendanceList.push(record);
     return record;
@@ -3751,7 +3771,7 @@ const MUTATING_METHODS = new Set([
   'addJournalVoucher', 'addJournalEntry', 'deleteJournalEntry', 'updateAccountBalance',
   'addAppointment', 'updateAppointment', 'deleteAppointment',
   'addTask', 'updateTask', 'deleteTask',
-  'recordAttendance', 'updateAttendance', 'deleteAttendance',
+  'recordAttendance', 'logAttendance', 'updateAttendance', 'deleteAttendance', 'updateWorkCalendar',
   'createInvoice', 'updateInvoice', 'deleteInvoice',
   'recordClientPayment', 'deleteReceipt', 'updateReceipt',
   'addVendor', 'logVendorPayment', 'updateVendor', 'deleteVendor',

@@ -21,20 +21,62 @@ import {
   ExternalLink,
   ChevronRight,
   TrendingUp,
-  Image as ImageIcon
+  Image as ImageIcon,
+  BarChart3,
+  LogOut as ClockOutIcon
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
-import { Task, AttendanceRecord, LeaveApplication, StaffMember, TaskProofFile } from '@/lib/types';
+import { Task, AttendanceRecord, LeaveApplication, StaffMember, TaskProofFile, HolidayItem } from '@/lib/types';
+import AttendanceChartView from '@/components/AttendanceChartView';
+import SalarySlipModal from '@/components/SalarySlipModal';
+import {
+  ATTENDANCE_STATUS_META,
+  formatTimeInputTo12Hour,
+  getCurrentFormattedTime,
+  getCurrentTimeInputValue,
+  getDisplayCheckInTime,
+  getLocalDateString
+} from '@/lib/attendanceUtils';
 
 export default function StaffPortalPage() {
   const { currentStaff, allProfiles, setCurrentStaff } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'tasks' | 'attendance' | 'salary' | 'leave'>('tasks');
+  const [activeTab, setActiveTabState] = useState<'tasks' | 'attendance' | 'chart' | 'salary' | 'leave'>('tasks');
+  const setActiveTab = (tab: 'tasks' | 'attendance' | 'chart' | 'salary' | 'leave') => {
+    setActiveTabState(tab);
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('nearlook_portal_active_tab', tab);
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', tab);
+      window.history.replaceState(null, '', url.toString());
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const urlTab = params.get('tab') || sessionStorage.getItem('nearlook_portal_active_tab');
+      if (urlTab && ['tasks', 'attendance', 'chart', 'salary', 'leave'].includes(urlTab)) {
+        setActiveTabState(urlTab as 'tasks' | 'attendance' | 'chart' | 'salary' | 'leave');
+      }
+    }
+  }, []);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [holidays, setHolidays] = useState<HolidayItem[]>([]);
   const [leaves, setLeaves] = useState<LeaveApplication[]>([]);
   const [loading, setLoading] = useState(true);
   const [notification, setNotification] = useState<string | null>(null);
+
+  // Mark Attendance with Time form state
+  const [markAttForm, setMarkAttForm] = useState({
+    date: getLocalDateString(),
+    status: 'PRESENT' as 'PRESENT' | 'HALF_DAY' | 'ABSENT',
+    checkInTime: getCurrentTimeInputValue(),
+    checkOutTime: '',
+    reason: 'Daily Check-in via Staff Portal'
+  });
+  const [submittingAttendance, setSubmittingAttendance] = useState(false);
 
   // Leave Form State
   const [leaveForm, setLeaveForm] = useState({
@@ -75,9 +117,9 @@ export default function StaffPortalPage() {
     try {
       setLoading(true);
       const [tasksRes, attRes, leavesRes] = await Promise.all([
-        fetch('/api/tasks').then(r => r.json()),
-        fetch('/api/attendance').then(r => r.json()),
-        fetch(`/api/leaves?staffId=${currentStaff.id}`).then(r => r.json())
+        fetch('/api/tasks', { cache: 'no-store' }).then(r => r.json()),
+        fetch('/api/attendance', { cache: 'no-store' }).then(r => r.json()),
+        fetch(`/api/leaves?staffId=${currentStaff.id}`, { cache: 'no-store' }).then(r => r.json())
       ]);
 
       if (tasksRes.success) {
@@ -90,8 +132,12 @@ export default function StaffPortalPage() {
       }
 
       if (attRes.success) {
-        const myAttendance = (attRes.data || []).filter((a: AttendanceRecord) => a.staffId === currentStaff.id);
+        const allAttendance = attRes.attendance || attRes.data || [];
+        const myAttendance = allAttendance.filter((a: AttendanceRecord) => a.staffId === currentStaff.id);
         setAttendance(myAttendance);
+        if (attRes.calendar?.holidays) {
+          setHolidays(attRes.calendar.holidays);
+        }
       }
 
       if (leavesRes.success) {
@@ -114,32 +160,107 @@ export default function StaffPortalPage() {
   };
 
   // Clock In / Clock Out Action
+  const todayStr = getLocalDateString();
+  const todayAttendance = attendance.find(a => a.date === todayStr);
+
   const handleClockIn = async () => {
-    const today = new Date().toISOString().split('T')[0];
-    const existing = attendance.find(a => a.date === today);
-    if (existing) {
-      showToast(`Already checked in for today (${existing.status})!`);
+    if (todayAttendance) {
+      if (!todayAttendance.checkOutTime && (todayAttendance.status === 'PRESENT' || todayAttendance.status === 'HALF_DAY')) {
+        await handleClockOut(todayAttendance);
+        return;
+      }
+      showToast(`Already checked in for today (${todayAttendance.status})!`);
       return;
     }
 
+    const nowTime = getCurrentFormattedTime();
     try {
       const res = await fetch('/api/attendance', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           staffId: currentStaff.id,
-          date: today,
+          date: todayStr,
           status: 'PRESENT',
+          checkInTime: nowTime,
           reason: 'Daily Check-in via Staff Portal'
         })
       });
       const data = await res.json();
-      if (data.success) {
-        showToast('✓ Clocked in successfully! Have a productive sprint.');
-        loadPortalData();
+      if (data.success && data.record) {
+        setAttendance(prev => [data.record, ...prev.filter(a => a.date !== todayStr)]);
+        showToast(`✓ Clocked in at ${nowTime}! Have a productive sprint.`);
+        await loadPortalData();
+      } else {
+        showToast(data.error || 'Failed to mark attendance. Please try again.');
       }
     } catch (e) {
       console.error(e);
+      showToast('Network error while marking attendance.');
+    }
+  };
+
+  const handleClockOut = async (record: AttendanceRecord) => {
+    const outTime = getCurrentFormattedTime();
+    try {
+      const res = await fetch('/api/attendance', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: record.id,
+          checkOutTime: outTime
+        })
+      });
+      const data = await res.json();
+      if (data.success && data.data) {
+        setAttendance(prev => prev.map(a => (a.id === record.id ? data.data : a)));
+        showToast(`✓ Clocked out at ${outTime}!`);
+        await loadPortalData();
+      } else {
+        showToast(data.error || 'Failed to record clock-out time.');
+      }
+    } catch (e) {
+      console.error(e);
+      showToast('Network error while marking clock-out.');
+    }
+  };
+
+  const handleMarkAttendanceWithTime = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!markAttForm.date) return;
+
+    try {
+      setSubmittingAttendance(true);
+      const formattedIn = markAttForm.status === 'ABSENT' ? undefined : formatTimeInputTo12Hour(markAttForm.checkInTime);
+      const formattedOut = markAttForm.status === 'ABSENT' || !markAttForm.checkOutTime
+        ? undefined
+        : formatTimeInputTo12Hour(markAttForm.checkOutTime);
+
+      const res = await fetch('/api/attendance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          staffId: currentStaff.id,
+          date: markAttForm.date,
+          status: markAttForm.status,
+          checkInTime: formattedIn,
+          checkOutTime: formattedOut,
+          reason: markAttForm.reason.trim() || 'Marked via Staff Portal'
+        })
+      });
+      const data = await res.json();
+      if (data.success && data.record) {
+        setAttendance(prev => [data.record, ...prev.filter(a => a.date !== markAttForm.date)]);
+        showToast(`✓ Attendance marked for ${markAttForm.date}${formattedIn ? ` at ${formattedIn}` : ''}!`);
+        await loadPortalData();
+      } else {
+        showToast(data.error || 'Failed to mark attendance.');
+      }
+    } catch (err) {
+      console.error(err);
+      showToast('Network error while saving attendance.');
+    } finally {
+      setSubmittingAttendance(false);
     }
   };
 
@@ -242,7 +363,7 @@ export default function StaffPortalPage() {
   };
 
   // Salary Calculations
-  const monthlySalary = currentStaff.monthlySalary || 65000;
+  const monthlySalary = currentStaff.monthlySalary ?? 0;
   const absentDays = attendance.filter(a => a.status === 'ABSENT').length;
   const halfDays = attendance.filter(a => a.status === 'HALF_DAY').length;
   const dailyRate = Math.round(monthlySalary / 30);
@@ -303,18 +424,40 @@ export default function StaffPortalPage() {
             </select>
           </div>
 
-          <button
-            onClick={handleClockIn}
-            className="flex items-center space-x-1.5 px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md transition"
-          >
-            <Clock className="w-4 h-4" />
-            <span>Clock In Today</span>
-          </button>
+          {todayAttendance ? (
+            !todayAttendance.checkOutTime && (todayAttendance.status === 'PRESENT' || todayAttendance.status === 'HALF_DAY') ? (
+              <button
+                onClick={handleClockIn}
+                className="flex items-center space-x-1.5 px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-md transition"
+                title={`Clocked in at ${getDisplayCheckInTime(todayAttendance) || 'Today'}. Click to mark Clock Out time.`}
+              >
+                <ClockOutIcon className="w-4 h-4" />
+                <span>Clock Out ({getDisplayCheckInTime(todayAttendance) || 'In'})</span>
+              </button>
+            ) : (
+              <div className="flex items-center space-x-1.5 px-4 py-2.5 bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs rounded-xl">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>
+                  {todayAttendance.checkOutTime
+                    ? `Done (${getDisplayCheckInTime(todayAttendance)} – ${todayAttendance.checkOutTime})`
+                    : `Marked ${todayAttendance.status.replace(/_/g, ' ')}`}
+                </span>
+              </div>
+            )
+          ) : (
+            <button
+              onClick={handleClockIn}
+              className="flex items-center space-x-1.5 px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-md transition"
+            >
+              <Clock className="w-4 h-4" />
+              <span>Clock In Today</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Navigation Tab Bar */}
-      <div className="flex items-center space-x-2 border-b border-slate-200 pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
         <button
           onClick={() => setActiveTab('tasks')}
           className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs transition ${
@@ -337,6 +480,18 @@ export default function StaffPortalPage() {
         >
           <Clock className="w-4 h-4" />
           <span>Attendance & Logs ({attendance.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('chart')}
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl font-bold text-xs transition ${
+            activeTab === 'chart'
+              ? 'bg-amber-500 text-slate-950 shadow-sm'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+          }`}
+        >
+          <BarChart3 className="w-4 h-4" />
+          <span>Attendance Chart</span>
         </button>
 
         <button
@@ -513,6 +668,95 @@ export default function StaffPortalPage() {
             </div>
           </div>
 
+          {/* Mark Attendance with Time Form */}
+          <form onSubmit={handleMarkAttendanceWithTime} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-600" />
+                  <span>Mark Attendance with Time</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Log your attendance status along with exact Check-In and optional Check-Out times.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('chart')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition self-start sm:self-auto"
+              >
+                <BarChart3 className="w-3.5 h-3.5 text-amber-600" />
+                <span>View Monthly Attendance Chart</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">Date *</label>
+                <input
+                  type="date"
+                  required
+                  value={markAttForm.date}
+                  onChange={(e) => setMarkAttForm({ ...markAttForm, date: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">Status *</label>
+                <select
+                  value={markAttForm.status}
+                  onChange={(e) => setMarkAttForm({ ...markAttForm, status: e.target.value as any })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="PRESENT">Present (Full Day)</option>
+                  <option value="HALF_DAY">Half Day</option>
+                  <option value="ABSENT">Absent</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">Check-In Time</label>
+                <input
+                  type="time"
+                  disabled={markAttForm.status === 'ABSENT'}
+                  value={markAttForm.checkInTime}
+                  onChange={(e) => setMarkAttForm({ ...markAttForm, checkInTime: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block mb-1">Check-Out Time (Opt.)</label>
+                <input
+                  type="time"
+                  disabled={markAttForm.status === 'ABSENT'}
+                  value={markAttForm.checkOutTime}
+                  onChange={(e) => setMarkAttForm({ ...markAttForm, checkOutTime: e.target.value })}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingAttendance}
+                className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-sm transition disabled:opacity-50"
+              >
+                {submittingAttendance ? 'Saving...' : 'Mark Attendance'}
+              </button>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                placeholder="Work note / shift comment (optional)"
+                value={markAttForm.reason}
+                onChange={(e) => setMarkAttForm({ ...markAttForm, reason: e.target.value })}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+          </form>
+
           {/* Attendance History Table */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -521,7 +765,9 @@ export default function StaffPortalPage() {
                 onClick={handleClockIn}
                 className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition"
               >
-                + Check In for Today
+                {todayAttendance && !todayAttendance.checkOutTime && (todayAttendance.status === 'PRESENT' || todayAttendance.status === 'HALF_DAY')
+                  ? '✓ Mark Clock Out'
+                  : '+ Quick Check In for Today'}
               </button>
             </div>
 
@@ -529,31 +775,68 @@ export default function StaffPortalPage() {
               <div className="p-8 text-center text-xs text-slate-400">No attendance records logged yet.</div>
             ) : (
               <div className="divide-y divide-slate-100 text-xs">
-                {attendance.map((rec) => (
-                  <div key={rec.id} className="p-4 flex items-center justify-between hover:bg-slate-50 transition">
-                    <div>
-                      <span className="font-mono font-bold text-slate-900">{rec.date}</span>
-                      <p className="text-slate-500 text-[11px] mt-0.5">{rec.reason || 'Normal workday sprint'}</p>
+                {[...attendance].sort((a, b) => b.date.localeCompare(a.date)).map((rec) => {
+                  const displayIn = getDisplayCheckInTime(rec);
+                  const meta = ATTENDANCE_STATUS_META[rec.status];
+                  return (
+                    <div key={rec.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-slate-50 transition">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-slate-900">{rec.date}</span>
+                          {displayIn && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono text-[10px] font-bold text-slate-700">
+                              In: {displayIn}
+                            </span>
+                          )}
+                          {rec.checkOutTime && (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono text-[10px] font-bold text-slate-700">
+                              Out: {rec.checkOutTime}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-slate-500 text-[11px] mt-0.5">{rec.reason || 'Normal workday sprint'}</p>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        {!rec.checkOutTime && (rec.status === 'PRESENT' || rec.status === 'HALF_DAY') && (
+                          <button
+                            type="button"
+                            onClick={() => handleClockOut(rec)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-black text-white text-[10px] font-bold transition"
+                          >
+                            Clock Out Now
+                          </button>
+                        )}
+                        <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] border ${meta.badgeClass}`}>
+                          {rec.status.replace(/_/g, ' ')}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex items-center space-x-3">
-                      <span className={`px-2.5 py-0.5 rounded-full font-bold text-[10px] border ${
-                        rec.status === 'PRESENT'
-                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          : rec.status === 'PRE_APPLIED_LEAVE'
-                          ? 'bg-blue-100 text-blue-800 border-blue-300'
-                          : rec.status === 'HALF_DAY'
-                          ? 'bg-amber-100 text-amber-800 border-amber-300'
-                          : 'bg-rose-100 text-rose-800 border-rose-300'
-                      }`}>
-                        {rec.status.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 2B: ATTENDANCE CHART (MONTHLY CALENDAR VIEW) */}
+      {/* ===================================================================== */}
+      {activeTab === 'chart' && (
+        <AttendanceChartView
+          records={attendance}
+          holidays={holidays}
+          title={`${currentStaff.name} — Monthly Attendance Chart`}
+          subtitle="View Present, Half Day, Leave, and Absent details in monthly calendar view with recorded check-in/out times."
+          onQuickMarkDate={(dateStr) => {
+            setMarkAttForm(prev => ({
+              ...prev,
+              date: dateStr,
+              checkInTime: getCurrentTimeInputValue()
+            }));
+            setActiveTab('attendance');
+          }}
+        />
       )}
 
       {/* ===================================================================== */}
@@ -877,112 +1160,12 @@ export default function StaffPortalPage() {
       {/* ===================================================================== */}
       {/* MODAL 3: OFFICIAL PRINTABLE SALARY SLIP */}
       {/* ===================================================================== */}
-      {showSlipModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 flex flex-col max-h-[90vh] overflow-hidden animate-fadeIn">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-white shrink-0">
-              <div className="flex items-center space-x-2">
-                <FileText className="w-5 h-5 text-amber-500" />
-                <h3 className="font-black text-sm text-slate-900">Official Monthly Salary Slip</h3>
-              </div>
-              <button onClick={() => setShowSlipModal(false)} className="p-1 rounded-lg hover:bg-slate-100 text-slate-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Printable Payslip Body */}
-            <div className="p-8 text-slate-900 space-y-6 overflow-y-auto flex-1 print:p-0">
-              {/* Header */}
-              <div className="flex items-start justify-between border-b pb-4">
-                <div className="flex items-center gap-4">
-                  <div className="bg-white p-1.5 rounded-xl border border-slate-200 shadow-sm shrink-0">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src="/logo.png" alt="Nearlook Mart Pvt Ltd" className="h-10 w-auto object-contain" />
-                  </div>
-                  <div>
-                    <h1 className="text-xl font-black text-slate-900 tracking-tight">NEARLOOK IT & DIGITAL AGENCY</h1>
-                    <p className="text-[11px] text-slate-500">Bangalore Technology Park, Indiranagar, KA • GSTIN: 29AABCN8891P1Z4</p>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-xs font-mono font-bold bg-slate-100 px-2 py-1 rounded">PAYSLIP - NOV 2026</span>
-                </div>
-              </div>
-
-              {/* Staff Details Grid */}
-              <div className="grid grid-cols-2 gap-4 text-xs bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Employee Name</span>
-                  <p className="font-black text-slate-900">{currentStaff.name}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Employee ID</span>
-                  <p className="font-mono font-bold text-slate-900">{currentStaff.userId}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Designation & Role</span>
-                  <p className="font-bold text-slate-900">{currentStaff.role.replace(/_/g, ' ')}</p>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-bold">Department</span>
-                  <p className="font-bold text-slate-900">{currentStaff.team}</p>
-                </div>
-              </div>
-
-              {/* Earnings & Deductions Table */}
-              <div className="border rounded-xl overflow-hidden text-xs">
-                <div className="grid grid-cols-2 bg-slate-100 font-bold p-2.5 border-b text-slate-700">
-                  <span>Earnings Breakdown</span>
-                  <span className="text-right">Amount (₹)</span>
-                </div>
-                <div className="divide-y divide-slate-100">
-                  <div className="grid grid-cols-2 p-2.5">
-                    <span>Basic Salary + Professional Allowances</span>
-                    <span className="text-right font-mono font-bold">₹{monthlySalary.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="grid grid-cols-2 p-2.5 text-rose-600">
-                    <span>Absence Deductions ({absentDays} Day(s) + {halfDays} Half-day)</span>
-                    <span className="text-right font-mono font-bold">-₹{totalDeductions.toLocaleString('en-IN')}</span>
-                  </div>
-                  <div className="grid grid-cols-2 p-3 bg-amber-50 font-black text-sm text-slate-900">
-                    <span>NET SALARY PAYABLE</span>
-                    <span className="text-right font-mono text-emerald-700">₹{netSalary.toLocaleString('en-IN')}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Signatures */}
-              <div className="pt-6 flex items-center justify-between text-center text-xs text-slate-400">
-                <div>
-                  <div className="w-32 border-b border-slate-300 mb-1 mx-auto"></div>
-                  <span>Employee Signature</span>
-                </div>
-                <div>
-                  <div className="w-32 border-b border-slate-300 mb-1 mx-auto"></div>
-                  <span>Authorized Signature (Director)</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between px-6 py-4 border-t border-slate-100 bg-slate-50 shrink-0">
-              <button
-                onClick={() => setShowSlipModal(false)}
-                className="px-4 py-2 bg-slate-200 text-slate-700 font-bold rounded-xl text-xs"
-              >
-                Close
-              </button>
-
-              <button
-                onClick={() => window.print()}
-                className="flex items-center space-x-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-xl text-xs shadow-md"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print Salary Slip</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <SalarySlipModal
+        isOpen={showSlipModal}
+        onClose={() => setShowSlipModal(false)}
+        staff={currentStaff}
+        attendanceRecords={attendance}
+      />
     </div>
   );
 }

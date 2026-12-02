@@ -711,6 +711,8 @@ export interface AttendanceRecord {
   staffName?: string;
   date: string; // YYYY-MM-DD
   status: AttendanceStatus;
+  checkInTime?: string; // e.g., "09:30 AM"
+  checkOutTime?: string; // e.g., "06:30 PM"
   reason?: string;
   isDeductionApplied: boolean;
   deductionAmount: number;

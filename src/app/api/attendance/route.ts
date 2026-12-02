@@ -35,7 +35,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { staffId, date, status, reason, updateCalendar, workingDaysCount, holidays } = body;
+    const { staffId, date, status, reason, checkInTime, checkOutTime, updateCalendar, workingDaysCount, holidays } = body;
 
     if (updateCalendar) {
       const updated = DataService.updateWorkCalendar(workingDaysCount || 25, holidays || []);
@@ -46,7 +46,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Staff ID, date, and status are required' }, { status: 400 });
     }
 
-    const record = DataService.logAttendance(staffId, date, status, reason);
+    const record = DataService.logAttendance(staffId, date, status, reason, checkInTime, checkOutTime);
+    if (!record) {
+      return NextResponse.json({ success: false, error: 'Staff member not found' }, { status: 404 });
+    }
     const payroll = DataService.getStaffPayrollSummary(staffId);
 
     return NextResponse.json({ success: true, record, payroll });

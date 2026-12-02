@@ -15,6 +15,7 @@ import {
   Boxes,
   Truck,
   Building,
+  Building2,
   Landmark,
   Trash2,
   Lock,
@@ -23,7 +24,8 @@ import {
   UserCheck,
   ShieldCheck,
   FolderArchive,
-  LogOut
+  LogOut,
+  ClipboardCheck
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 
@@ -85,6 +87,7 @@ export default function Sidebar() {
         { label: 'Dashboard', href: '/', icon: LayoutDashboard, moduleKey: 'DASHBOARD' },
         { label: 'Projects', href: '/projects', icon: FolderKanban, badge: 'IT Ops', moduleKey: 'PROJECTS' },
         { label: 'Staff Portal', href: '/portal', icon: UserCheck, badge: 'My Desk', moduleKey: 'PORTAL' },
+        { label: 'Attendance Chart', href: '/attendance', icon: CalendarDays, badge: 'Calendar', moduleKey: 'PORTAL' },
         ...(isOwnerOrAdmin ? [{ 
           label: 'Owner Approvals', 
           href: '/approvals', 
@@ -108,6 +111,7 @@ export default function Sidebar() {
       group: 'Sales & Commercials',
       items: [
         { label: 'Leads & Pipeline', href: '/leads', icon: Users, badge: 'Pipeline', moduleKey: 'LEADS' },
+        { label: 'Client List Directory', href: '/clients', icon: Building2, badge: 'Clients', moduleKey: 'LEADS' },
         { label: 'Client Quotations', href: '/quotations', icon: FileText, requiresAccounts: true, moduleKey: 'QUOTATIONS' },
         { label: 'Client Billing & Invoices', href: '/billing', icon: Receipt, badge: 'Invoices', moduleKey: 'BILLING' },
       ],
@@ -124,6 +128,7 @@ export default function Sidebar() {
       group: 'Finance & Accounting',
       items: [
         { label: 'Office Expenses & Staff', href: '/office', icon: Building, requiresFinancials: true, moduleKey: 'OFFICE' },
+        { label: 'Attendance & Leaves', href: '/admin-attendance', icon: ClipboardCheck, badge: 'HR Admin', requiresOwner: true, moduleKey: 'STAFF' },
         { label: 'Double-Entry Accounting', href: '/accounts', icon: Landmark, badge: 'Tally', requiresFinancials: true, moduleKey: 'ACCOUNTS' },
         { label: 'User & Permissions', href: '/staff', icon: Users, badge: 'Roles', moduleKey: 'STAFF' },
       ],
